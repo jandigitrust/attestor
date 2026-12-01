@@ -39,10 +39,10 @@ and the host's TPM device (`/dev/tpm0`), read
 access to the IMA measurement log under `/sys/kernel/security`, and a private
 writable `/certs` mount. Give each Attestor instance its own private certificate
 mount; do not share one mount between instances. On first start, the server
-generates the certificate and key under a directory lock. If initialization
-is interrupted, the next start discards only the unfinished generated pair
-and creates a new pair. A partial operator-provided pair without the server's
-initialization marker is rejected and must be repaired by the operator.
+stages the certificate and key under a directory lock before publishing them.
+If initialization is interrupted, the next start completes or restarts its own
+staging. A partial operator-provided pair is rejected without deleting it;
+a valid pair installed by the operator is preserved.
 Device ownership and namespace mappings are the operator's responsibility.
 
 The image cannot grant device access by itself. On the Linux CVM, use a

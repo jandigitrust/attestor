@@ -84,17 +84,79 @@ fn recovers_an_interrupted_generated_certificate_pair() {
             .as_nanos()
     ));
     fs::create_dir(&directory).unwrap();
-    fs::write(directory.join(".attestor-certificate-initializing"), b"").unwrap();
-    fs::write(directory.join("private_key.pem"), b"interrupted write").unwrap();
+    let staging = directory.join(".attestor-certificate-initializing");
+    fs::create_dir(&staging).unwrap();
+    let (original_certificate, original_key) = generate_certificate("localhost").unwrap();
+    write_private_key(&staging.join("private_key.pem"), &original_key).unwrap();
+    fs::write(
+        staging.join("certificate.pem"),
+        original_certificate.to_pem().unwrap(),
+    )
+    .unwrap();
+    fs::hard_link(
+        staging.join("private_key.pem"),
+        directory.join("private_key.pem"),
+    )
+    .unwrap();
 
     let (certificate, private_key) = prepare_certificate(&directory, Some("localhost")).unwrap();
+    assert_eq!(
+        certificate.to_der().unwrap(),
+        original_certificate.to_der().unwrap()
+    );
     assert!(certificate.public_key().unwrap().public_eq(&private_key));
-    assert!(!directory
-        .join(".attestor-certificate-initializing")
-        .exists());
+    assert!(!staging.exists());
     let (reloaded, reloaded_key) = prepare_certificate(&directory, Some("localhost")).unwrap();
     assert_eq!(certificate.to_der().unwrap(), reloaded.to_der().unwrap());
     assert!(reloaded.public_key().unwrap().public_eq(&reloaded_key));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn preserves_operator_repair_after_interrupted_initialization() {
+    let directory = std::env::temp_dir().join(format!(
+        "attestor-cert-repair-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    let staging = directory.join(".attestor-certificate-initializing");
+    fs::create_dir(&staging).unwrap();
+    let (staged_certificate, staged_key) = generate_certificate("localhost").unwrap();
+    write_private_key(&staging.join("private_key.pem"), &staged_key).unwrap();
+    fs::write(
+        staging.join("certificate.pem"),
+        staged_certificate.to_pem().unwrap(),
+    )
+    .unwrap();
+    let final_key = directory.join("private_key.pem");
+    fs::hard_link(staging.join("private_key.pem"), &final_key).unwrap();
+
+    let (operator_certificate, operator_key) = generate_certificate("localhost").unwrap();
+    fs::remove_file(&final_key).unwrap();
+    write_private_key(&final_key, &operator_key).unwrap();
+    let operator_key_bytes = fs::read(&final_key).unwrap();
+    let error = prepare_certificate(&directory, Some("localhost"))
+        .err()
+        .expect("an unknown partial pair must be preserved");
+    assert!(error.to_string().contains("operator-provided"));
+    assert_eq!(fs::read(&final_key).unwrap(), operator_key_bytes);
+
+    fs::write(
+        directory.join("certificate.pem"),
+        operator_certificate.to_pem().unwrap(),
+    )
+    .unwrap();
+    let (certificate, private_key) = prepare_certificate(&directory, Some("localhost")).unwrap();
+    assert_eq!(
+        certificate.to_der().unwrap(),
+        operator_certificate.to_der().unwrap()
+    );
+    assert!(certificate.public_key().unwrap().public_eq(&private_key));
+    assert!(!staging.exists());
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -109,28 +171,44 @@ fn concurrent_first_starts_use_one_certificate_pair() {
             .as_nanos()
     ));
     fs::create_dir(&directory).unwrap();
-    let first = directory.clone();
-    let second = directory.clone();
-    let ready = Arc::new(std::sync::Barrier::new(2));
-    let first_ready = Arc::clone(&ready);
-    let second_ready = Arc::clone(&ready);
-    let a = std::thread::spawn(move || {
-        first_ready.wait();
-        prepare_certificate(&first, None)
-            .unwrap()
-            .0
-            .to_der()
-            .unwrap()
-    });
-    let b = std::thread::spawn(move || {
-        second_ready.wait();
-        prepare_certificate(&second, None)
-            .unwrap()
-            .0
-            .to_der()
-            .unwrap()
-    });
-    assert_eq!(a.join().unwrap(), b.join().unwrap());
+    let held_lock = File::open(&directory).unwrap();
+    held_lock.lock().unwrap();
+    let ready = Arc::new(std::sync::Barrier::new(9));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let mut workers = Vec::new();
+    for _ in 0..8 {
+        let path = directory.clone();
+        let ready = Arc::clone(&ready);
+        let started = started_tx.clone();
+        let result = result_tx.clone();
+        workers.push(std::thread::spawn(move || {
+            ready.wait();
+            started.send(()).unwrap();
+            let certificate = prepare_certificate(&path, None)
+                .unwrap()
+                .0
+                .to_der()
+                .unwrap();
+            result.send(certificate).unwrap();
+        }));
+    }
+    ready.wait();
+    for _ in 0..8 {
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    assert!(result_rx.recv_timeout(Duration::from_millis(100)).is_err());
+    drop(held_lock);
+    let first = result_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    for _ in 1..8 {
+        assert_eq!(
+            first,
+            result_rx.recv_timeout(Duration::from_secs(10)).unwrap()
+        );
+    }
+    for worker in workers {
+        worker.join().unwrap();
+    }
     assert!(!directory
         .join(".attestor-certificate-initializing")
         .exists());
