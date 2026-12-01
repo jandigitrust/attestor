@@ -47,9 +47,9 @@ a valid pair installed by the operator is preserved.
 Device ownership and namespace mappings are the operator's responsibility.
 
 The image cannot grant device access by itself. On the Linux CVM, use a
-rootful Docker daemon and grant the collector its required devices explicitly.
-The launch fails if either is absent. Replace `IMAGE_REFERENCE` with the
-digest-pinned image being deployed:
+rootful Docker daemon, run the collector as root, and grant its required
+devices explicitly. The launch fails if either is absent. Replace
+`IMAGE_REFERENCE` with the digest-pinned image being deployed:
 
 ```sh
 test -c /dev/sev-guest
@@ -59,6 +59,7 @@ sudo test -r /dev/tpm0 && sudo test -w /dev/tpm0
 sudo test -r /sys/kernel/security/ima/ascii_runtime_measurements
 sudo install -d -m 0700 /var/lib/attestor/certs
 docker run -d --rm --name attestor \
+  --user 0:0 \
   --network host \
   --device /dev/sev-guest --device /dev/tpm0 \
   --mount type=bind,source=/sys/kernel/security,target=/sys/kernel/security,readonly \
