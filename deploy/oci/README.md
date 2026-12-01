@@ -29,13 +29,53 @@ argument set is:
 127.0.0.1:18001 /certs sha256 --tls-hostname localhost
 ```
 
+The image does not declare an automatically published port. The sample binds
+to container loopback on port 18001; Docker's `-P` and ordinary `-p` mapping
+do not make that listener reachable. Use a shared network namespace or an
+explicit private connection for the caller.
+
 The Azure SNP/vTPM/IMA profile needs read/write access to `/dev/sev-guest`
-and the host's TPM device (`/dev/tpm0` and, when present, `/dev/tpmrm0`), read
+and the host's TPM device (`/dev/tpm0`), read
 access to the IMA measurement log under `/sys/kernel/security`, and a private
-writable `/certs` mount. Device ownership and namespace mappings are the
-operator's responsibility. The container's loopback listener is reachable
-only within its network namespace; a deployment that probes it from the host
-must share that namespace or provide an explicit private connection.
+writable `/certs` mount. Give each Attestor instance its own private certificate
+mount; do not share one mount between instances. On first start, the server
+generates the certificate and key under a directory lock. If initialization
+is interrupted, the next start discards only the unfinished generated pair
+and creates a new pair. A partial operator-provided pair without the server's
+initialization marker is rejected and must be repaired by the operator.
+Device ownership and namespace mappings are the operator's responsibility.
+
+The image cannot grant device access by itself. On the Linux CVM, use a
+rootful Docker daemon and run the collector as a privileged container. Name
+the required devices explicitly so launch fails if either is absent. Replace
+`IMAGE_REFERENCE` with the digest-pinned image being deployed:
+
+```sh
+test -c /dev/sev-guest
+test -c /dev/tpm0
+sudo test -r /dev/sev-guest && sudo test -w /dev/sev-guest
+sudo test -r /dev/tpm0 && sudo test -w /dev/tpm0
+sudo test -r /sys/kernel/security/ima/ascii_runtime_measurements
+sudo install -d -m 0700 /var/lib/attestor/certs
+docker run -d --rm --name attestor \
+  --privileged --network host \
+  --device /dev/sev-guest --device /dev/tpm0 \
+  --mount type=bind,source=/sys/kernel/security,target=/sys/kernel/security,readonly \
+  --mount type=bind,source=/var/lib/attestor/certs,target=/certs \
+  IMAGE_REFERENCE 127.0.0.1:18001 /certs sha256 --tls-hostname localhost
+docker inspect --format '{{.HostConfig.Privileged}}' attestor
+docker exec attestor sh -ec '
+  test -c /dev/sev-guest && test -r /dev/sev-guest && test -w /dev/sev-guest &&
+  test -c /dev/tpm0 && test -r /dev/tpm0 && test -w /dev/tpm0 &&
+  test -r /sys/kernel/security/ima/ascii_runtime_measurements'
+```
+
+The inspect result must be `true`, and the container check must exit zero.
+Those checks prove the container was given access to the device paths and IMA
+log; a successful `POST /tee-report` with a fresh nonce is still required to
+prove SNP and TPM collection works on that CVM. `HEAD` alone does not do so.
+Deployments using another OCI runtime must supply and verify equivalent
+device access and mounts; this Docker example does not configure them.
 
 `HEAD /tee-report` returning 204 is a readiness probe. It does not collect or
 appraise evidence. `POST /tee-report` needs a fresh caller nonce, and an

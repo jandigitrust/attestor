@@ -19,3 +19,6 @@ certificate configuration before stopping a recognized listener. It accepts
 the old `confido-server` process name only to support migration of the current
 demo deployment; an unrelated listener is never stopped. Configure the
 intended bind address, certificate directory, and HTTPS frontend before use.
+The server serializes certificate initialization in that directory. If its
+first generated pair is interrupted, the next start regenerates it; a partial
+operator-provided pair is rejected without changing it.

@@ -194,7 +194,106 @@ fn write_private_key(path: &Path, private_key: &PKey<Private>) -> Result<(), Box
         .mode(0o600)
         .open(path)?;
     file.write_all(&private_key.private_key_to_pem_pkcs8()?)?;
+    file.sync_all()?;
     Ok(())
+}
+
+fn file_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn prepare_certificate(
+    certs_folder: &Path,
+    tls_hostname: Option<&str>,
+) -> Result<(X509, PKey<Private>), Box<dyn Error>> {
+    fs::create_dir_all(certs_folder)?;
+    // The directory lock serializes first starts that share a certificate mount.
+    // Dropping the file releases the lock, including after a process crash.
+    let directory = File::open(certs_folder)?;
+    directory.lock()?;
+
+    let private_key_path = certs_folder.join("private_key.pem");
+    let certificate_path = certs_folder.join("certificate.pem");
+    let marker_path = certs_folder.join(".attestor-certificate-initializing");
+
+    let recovering = file_exists(&marker_path)?;
+    if recovering {
+        if !fs::symlink_metadata(&marker_path)?.file_type().is_file() {
+            return Err("Certificate initialization marker must be a regular file".into());
+        }
+        // A previous auto-generation stopped before the pair was committed.
+        // No server can have started with this pair while the marker existed.
+        for path in [&private_key_path, &certificate_path] {
+            if file_exists(path)? {
+                fs::remove_file(path)?;
+            }
+        }
+        directory.sync_all()?;
+        info!("Recovering interrupted certificate initialization");
+    } else if file_exists(&private_key_path)? != file_exists(&certificate_path)? {
+        return Err("The certificate and private key must both exist, or both be absent".into());
+    }
+
+    let (certificate, private_key) = if file_exists(&private_key_path)? {
+        if fs::symlink_metadata(&private_key_path)?
+            .file_type()
+            .is_symlink()
+        {
+            return Err("The private key path must not be a symlink".into());
+        }
+        fs::set_permissions(&private_key_path, fs::Permissions::from_mode(0o600))?;
+        let private_key = PKey::private_key_from_pem(&fs::read(&private_key_path)?)?;
+        let certificate = X509::from_pem(&fs::read(&certificate_path)?)?;
+        (certificate, private_key)
+    } else {
+        if !recovering {
+            let marker = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&marker_path)?;
+            marker.sync_all()?;
+            directory.sync_all()?;
+        }
+
+        let (certificate, private_key) = generate_certificate(tls_hostname.unwrap_or("localhost"))?;
+        write_private_key(&private_key_path, &private_key)?;
+        let mut certificate_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .open(&certificate_path)?;
+        certificate_file.write_all(&certificate.to_pem()?)?;
+        certificate_file.sync_all()?;
+        directory.sync_all()?;
+
+        info!("Private key saved to: {}", private_key_path.display());
+        info!("Certificate saved to: {}", certificate_path.display());
+        (certificate, private_key)
+    };
+
+    validate_leaf_certificate(&certificate)?;
+    if !certificate.public_key()?.public_eq(&private_key) {
+        return Err("The certificate does not match the private key".into());
+    }
+    if let Some(hostname) = tls_hostname {
+        if !certificate_covers_host(&certificate, hostname) {
+            return Err(format!(
+                "The certificate does not have a subject alternative name for {hostname}"
+            )
+            .into());
+        }
+    }
+
+    if file_exists(&marker_path)? {
+        fs::remove_file(&marker_path)?;
+        directory.sync_all()?;
+    }
+    Ok((certificate, private_key))
 }
 
 fn certificate_covers_host(certificate: &X509, hostname: &str) -> bool {
@@ -326,63 +425,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let host_port = matches.value_of("host:port").unwrap_or("127.0.0.1:8080");
     let certs_folder = matches.value_of("certs").unwrap_or("./");
     let tls_hostname = matches.value_of("tls-hostname");
-    std::fs::create_dir_all(certs_folder)?;
-
-    // Save private key and certificate into the provided certs_folder
-    let private_key_path = format!("{}/private_key.pem", certs_folder);
-    let certificate_path = format!("{}/certificate.pem", certs_folder);
-
-    let key_exists = Path::new(&private_key_path).exists();
-    let cert_exists = Path::new(&certificate_path).exists();
-    if key_exists != cert_exists {
-        return Err("The certificate and private key must both exist, or both be absent".into());
-    }
-
-    let (certificate, private_key) = if key_exists {
-        // Read the existing private key and certificate.
-        if fs::symlink_metadata(&private_key_path)?
-            .file_type()
-            .is_symlink()
-        {
-            return Err("The private key path must not be a symlink".into());
-        }
-        fs::set_permissions(&private_key_path, fs::Permissions::from_mode(0o600))?;
-        let private_key_pem = fs::read(&private_key_path)?;
-        let private_key = PKey::private_key_from_pem(&private_key_pem)?;
-
-        let certificate_pem = std::fs::read(&certificate_path)?;
-        let certificate = X509::from_pem(&certificate_pem)?;
-
-        (certificate, private_key)
-    } else {
-        // Generate new private key and certificate
-        let (certificate, private_key) = generate_certificate(tls_hostname.unwrap_or("localhost"))?;
-
-        // Save private key and certificate into the provided certs_folder
-        write_private_key(Path::new(&private_key_path), &private_key)?;
-        fs::write(&certificate_path, certificate.to_pem()?)?;
-
-        info!("Private key saved to: {}", private_key_path);
-        info!("Certificate saved to: {}", certificate_path);
-
-        (certificate, private_key)
-    };
-
-    validate_leaf_certificate(&certificate)?;
-    if !certificate.public_key()?.public_eq(&private_key) {
-        return Err("The certificate does not match the private key".into());
-    }
-    if let Some(hostname) = tls_hostname {
-        if !certificate_covers_host(&certificate, hostname) {
-            return Err(format!(
-                "The certificate does not have a subject alternative name for {hostname}"
-            )
-            .into());
-        }
-    }
+    let (certificate, _private_key) = prepare_certificate(Path::new(certs_folder), tls_hostname)?;
 
     if matches.is_present("check-config") {
-        println!("Certificate configuration valid: {certificate_path}");
+        println!("Certificate configuration valid: {certs_folder}/certificate.pem");
         return Ok(());
     }
 

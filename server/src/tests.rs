@@ -74,6 +74,87 @@ fn creates_private_keys_with_owner_only_permissions() {
 }
 
 #[test]
+fn recovers_an_interrupted_generated_certificate_pair() {
+    let directory = std::env::temp_dir().join(format!(
+        "attestor-cert-recovery-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join(".attestor-certificate-initializing"), b"").unwrap();
+    fs::write(directory.join("private_key.pem"), b"interrupted write").unwrap();
+
+    let (certificate, private_key) = prepare_certificate(&directory, Some("localhost")).unwrap();
+    assert!(certificate.public_key().unwrap().public_eq(&private_key));
+    assert!(!directory
+        .join(".attestor-certificate-initializing")
+        .exists());
+    let (reloaded, _) = prepare_certificate(&directory, Some("localhost")).unwrap();
+    assert_eq!(certificate.to_der().unwrap(), reloaded.to_der().unwrap());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn concurrent_first_starts_use_one_certificate_pair() {
+    let directory = std::env::temp_dir().join(format!(
+        "attestor-cert-concurrent-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    let first = directory.clone();
+    let second = directory.clone();
+    let a = std::thread::spawn(move || {
+        prepare_certificate(&first, None)
+            .unwrap()
+            .0
+            .to_der()
+            .unwrap()
+    });
+    let b = std::thread::spawn(move || {
+        prepare_certificate(&second, None)
+            .unwrap()
+            .0
+            .to_der()
+            .unwrap()
+    });
+    assert_eq!(a.join().unwrap(), b.join().unwrap());
+    assert!(!directory
+        .join(".attestor-certificate-initializing")
+        .exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn rejects_incomplete_operator_provided_certificate_pair() {
+    let directory = std::env::temp_dir().join(format!(
+        "attestor-cert-incomplete-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("private_key.pem"), b"operator material").unwrap();
+    let error = prepare_certificate(&directory, None)
+        .err()
+        .expect("incomplete pair must be rejected");
+    assert!(error.to_string().contains("must both exist"));
+    assert_eq!(
+        fs::read(directory.join("private_key.pem")).unwrap(),
+        b"operator material"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn generated_certificate_has_requested_subject_alternative_name() {
     for hostname in ["collector.example.test", "127.0.0.1"] {
         let (certificate, private_key) = generate_certificate(hostname).unwrap();

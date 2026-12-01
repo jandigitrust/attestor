@@ -2,9 +2,14 @@
 
 Run from the repository root with Rust 1.98.0 and the native TPM2-TSS
 development packages installed. On Ubuntu, the prerequisites are
-`build-essential pkg-config perl clang libclang-dev libtss2-dev`.
+`build-essential pkg-config perl clang libclang-dev libssl-dev libtss2-dev`.
 Cargo uses the committed lockfile and pinned Teraveri Evidence revision;
 no sibling source checkout is needed.
+
+The binary links against the system OpenSSL library. The OCI recipe installs
+`libssl-dev` for its build and `libssl3` in its runtime image; the RPM release
+job installs `openssl-devel` and RPM records the resulting shared-library
+dependency.
 
 ```sh
 cargo fmt --manifest-path server/Cargo.toml -- --check
