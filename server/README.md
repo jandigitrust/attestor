@@ -22,3 +22,4 @@ intended bind address, certificate directory, and HTTPS frontend before use.
 The server serializes certificate initialization in that directory. If its
 first generated pair is interrupted, the next start completes or restarts the
 staging; operator-repaired credentials are preserved.
+The certificate directory must support hard links within its filesystem.

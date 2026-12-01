@@ -319,7 +319,9 @@ fn prepare_certificate(
             if !fs::symlink_metadata(&staged_missing)?.file_type().is_file() {
                 return Err("Staged certificate file must be regular".into());
             }
-            fs::hard_link(staged_missing, missing)?;
+            fs::hard_link(staged_missing, missing).map_err(|error| {
+                format!("Cannot publish staged credential; certificate mount must support hard links: {error}")
+            })?;
             directory.sync_all()?;
             remove_staging(&staging, &directory)?;
             info!("Recovered interrupted certificate initialization");
@@ -352,8 +354,12 @@ fn prepare_certificate(
     File::open(&staging)?.sync_all()?;
 
     // Hard links publish complete files and identify our own files on recovery.
-    fs::hard_link(&staged_key, &private_key_path)?;
-    fs::hard_link(&staged_cert, &certificate_path)?;
+    fs::hard_link(&staged_key, &private_key_path).map_err(|error| {
+        format!("Cannot publish private key; certificate mount must support hard links: {error}")
+    })?;
+    fs::hard_link(&staged_cert, &certificate_path).map_err(|error| {
+        format!("Cannot publish certificate; certificate mount must support hard links: {error}")
+    })?;
     directory.sync_all()?;
     remove_staging(&staging, &directory)?;
     info!("Private key saved to: {}", private_key_path.display());

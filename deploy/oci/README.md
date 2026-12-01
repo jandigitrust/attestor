@@ -37,7 +37,8 @@ explicit private connection for the caller.
 The Azure SNP/vTPM/IMA profile needs read/write access to `/dev/sev-guest`
 and the host's TPM device (`/dev/tpm0`), read
 access to the IMA measurement log under `/sys/kernel/security`, and a private
-writable `/certs` mount. Give each Attestor instance its own private certificate
+writable `/certs` mount that supports hard links within the same filesystem.
+Give each Attestor instance its own private certificate
 mount; do not share one mount between instances. On first start, the server
 stages the certificate and key under a directory lock before publishing them.
 If initialization is interrupted, the next start completes or restarts its own
