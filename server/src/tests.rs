@@ -92,8 +92,9 @@ fn recovers_an_interrupted_generated_certificate_pair() {
     assert!(!directory
         .join(".attestor-certificate-initializing")
         .exists());
-    let (reloaded, _) = prepare_certificate(&directory, Some("localhost")).unwrap();
+    let (reloaded, reloaded_key) = prepare_certificate(&directory, Some("localhost")).unwrap();
     assert_eq!(certificate.to_der().unwrap(), reloaded.to_der().unwrap());
+    assert!(reloaded.public_key().unwrap().public_eq(&reloaded_key));
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -110,7 +111,11 @@ fn concurrent_first_starts_use_one_certificate_pair() {
     fs::create_dir(&directory).unwrap();
     let first = directory.clone();
     let second = directory.clone();
+    let ready = Arc::new(std::sync::Barrier::new(2));
+    let first_ready = Arc::clone(&ready);
+    let second_ready = Arc::clone(&ready);
     let a = std::thread::spawn(move || {
+        first_ready.wait();
         prepare_certificate(&first, None)
             .unwrap()
             .0
@@ -118,6 +123,7 @@ fn concurrent_first_starts_use_one_certificate_pair() {
             .unwrap()
     });
     let b = std::thread::spawn(move || {
+        second_ready.wait();
         prepare_certificate(&second, None)
             .unwrap()
             .0
