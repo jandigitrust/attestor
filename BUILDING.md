@@ -22,3 +22,8 @@ exact Attestor, Evidence, Confido, policy, and reference identities for that run
 The RPM release workflow packages the `attestor-server` binary, project licence,
 notices, and a dependency attribution archive built from locked Cargo metadata.
 Review the resulting package and third-party terms before a release.
+
+An OCI build recipe and its host requirements are in
+[`deploy/oci/`](deploy/oci/README.md). It uses the same locked server graph
+and includes the dependency attribution archive; building an image does not
+replace the live acceptance checks above.

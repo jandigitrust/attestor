@@ -51,6 +51,7 @@ def add_bytes(archive, name, content):
 def collect(metadata, output, *, project_crates=PROJECT_CRATES):
     if not metadata.get("resolve"):
         raise ValueError("Full cargo metadata with dependency resolution is required")
+    project_crates = {path.resolve() for path in project_crates}
     resolved = {node["id"] for node in metadata["resolve"]["nodes"]}
     records = []
     files = {}
