@@ -21,10 +21,11 @@ requirements.
 
 ## Binary releases
 
-The native collector enables vendored OpenSSL, which can be compiled into
-distributed binaries. Its licence files and the terms of the Rust wrapper
-must accompany a release. Other resolved dependencies may carry MIT, BSD,
-ISC, Apache, or other terms; this list is not exhaustive.
+The native collector links to system OpenSSL. The OCI image installs Debian's
+`libssl3`; the RPM uses its platform's OpenSSL package. Preserve those runtime
+package terms and the Rust wrapper's attribution in a release. Other resolved
+dependencies may carry MIT, BSD, ISC, Apache, or other terms; this list is not
+exhaustive.
 
 The RPM workflow and OCI recipe build a third-party licence archive from the
 locked Linux-target Cargo metadata. It preserves resolved dependency notices
