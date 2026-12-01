@@ -16,7 +16,7 @@ jobs:
       - name: Native prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config perl clang libclang-dev libtss2-dev
+          sudo apt-get install -y build-essential pkg-config perl clang libclang-dev libssl-dev libtss2-dev
           rustup toolchain install 1.98.0 --profile minimal
           rustup default 1.98.0
       - name: Format, build and test

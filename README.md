@@ -18,7 +18,7 @@ kernel modules, not application code, models, GPU state, or external inference.
 | Path | Purpose |
 | --- | --- |
 | [`server/`](server/README.md) | Native SNP/vTPM/IMA collection, certificate configuration, and report endpoint. |
-| [`deploy/`](deploy/README.md) | Collector service templates for deployment operators. |
+| [`deploy/`](deploy/README.md) | Collector service templates and an OCI build/runtime contract for deployment operators. |
 | [`integration/`](integration/README.md) | Optional isolated acceptance with the sibling client and synthetic downstream responder. |
 | [`scripts/`](scripts/README.md) | Packaging and dependency attribution support. |
 | [`third_party/`](third_party/README.md) | Preserved upstream licences and provenance for binary releases. |
@@ -47,6 +47,9 @@ outside the intended deployment boundary. The launcher validates certificate
 configuration before replacing a listener and only stops a recognized collector
 process. See [`server/README.md`](server/README.md) for details. The current
 GENXT demo service template is in [`deploy/genxt-demo/`](deploy/genxt-demo/).
+The [`deploy/oci/`](deploy/oci/README.md) recipe builds a `linux/amd64` OCI
+image and documents the host device, certificate, network, and readiness
+requirements without selecting a particular host service manager.
 
 ## Origin and licence
 
